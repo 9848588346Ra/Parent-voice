@@ -13,3 +13,4 @@
 2026-08-19T11:34:30.471Z - update user settings
 2026-08-19T11:34:30.629Z - fix account details
 2026-08-19T11:34:30.806Z - adjust db schema note
+2026-08-19T11:34:30.965Z - typo fix in signup
