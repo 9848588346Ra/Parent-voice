@@ -96,6 +96,13 @@ async function teacherStudentIds(teacherId) {
   return students.map((s) => s._id);
 }
 
+/**
+ * Access rule for staff-facing feedback.
+ * Admins see everything. Teachers see child-specific feedback that is either
+ * targeted at them directly or concerns a student in their class.
+ * This predicate is the single source of truth used by both the list query
+ * and the per-item access check, so the two cannot diverge.
+ */
 async function buildStaffQuery(user) {
   if (user.role === 'admin') return {};
   if (user.role === 'teacher') {
@@ -122,16 +129,19 @@ async function loadAccessibleFeedback(user, id) {
   if (!item) return null;
 
   if (user.role === 'teacher') {
-    const studentTeacher = item.aboutStudent?.classTeacher
-      ? String(item.aboutStudent.classTeacher)
-      : null;
-    if (
-      item.scope !== 'child_specific' ||
-      !item.aboutStudent ||
-      studentTeacher !== String(user._id)
-    ) {
-      return null;
-    }
+    // Must mirror buildStaffQuery exactly: child-specific scope, and either
+    // targeted at this teacher or concerning a student in their class.
+    if (item.scope !== 'child_specific') return null;
+
+    const isTargetTeacher =
+      item.targetTeacher &&
+      String(item.targetTeacher._id || item.targetTeacher) === String(user._id);
+
+    const isClassTeacher =
+      item.aboutStudent?.classTeacher &&
+      String(item.aboutStudent.classTeacher) === String(user._id);
+
+    if (!isTargetTeacher && !isClassTeacher) return null;
   }
 
   return item;
@@ -167,6 +177,8 @@ export async function getStaffFeedbackById(req, res, next) {
     if (!item) return res.status(404).json({ message: 'Feedback not found' });
 
     let changed = false;
+    // Set once only: overwriting this on every read would corrupt
+    // the response-time measurements reported in the evaluation.
     if (!item.firstViewedAt) {
       item.firstViewedAt = new Date();
       changed = true;
@@ -206,6 +218,7 @@ export async function addStaffReply(req, res, next) {
       createdAt: new Date(),
     });
 
+    // Only a public reply counts as a response to the parent.
     if (!isInternalNote && !item.respondedAt) {
       item.respondedAt = new Date();
     }
@@ -219,15 +232,17 @@ export async function addStaffReply(req, res, next) {
     // Notify the parent only for public replies.
     if (!isInternalNote) {
       const parentId = item.submittedBy?._id || item.submittedBy;
-      await Notification.create({
-        recipient: parentId,
-        type: 'feedback_reply',
-        title: 'Reply to your feedback',
-        body: 'The school has replied to your feedback.',
-        relatedFeedback: item._id,
-        isRead: false,
-        priority: 'high',
-      });
+      if (parentId) {
+        await Notification.create({
+          recipient: parentId,
+          type: 'feedback_reply',
+          title: 'Reply to your feedback',
+          body: 'The school has replied to your feedback.',
+          relatedFeedback: item._id,
+          isRead: false,
+          priority: 'high',
+        });
+      }
     }
 
     const populated = await Feedback.findById(item._id)
@@ -263,15 +278,17 @@ export async function updateStaffFeedbackStatus(req, res, next) {
 
     if (status === 'resolved') {
       const parentId = item.submittedBy?._id || item.submittedBy;
-      await Notification.create({
-        recipient: parentId,
-        type: 'feedback_status',
-        title: 'Feedback marked resolved',
-        body: 'Your feedback has been marked as resolved by the school.',
-        relatedFeedback: item._id,
-        isRead: false,
-        priority: 'normal',
-      });
+      if (parentId) {
+        await Notification.create({
+          recipient: parentId,
+          type: 'feedback_status',
+          title: 'Feedback marked resolved',
+          body: 'Your feedback has been marked as resolved by the school.',
+          relatedFeedback: item._id,
+          isRead: false,
+          priority: 'normal',
+        });
+      }
     }
 
     const populated = await Feedback.findById(item._id)
