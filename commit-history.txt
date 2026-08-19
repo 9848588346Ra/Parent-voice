@@ -6,3 +6,4 @@
 2026-08-19T11:34:29.249Z - fixed account
 2026-08-19T11:34:29.424Z - data bage manage
 2026-08-19T11:34:29.605Z - minor UI tweak
+2026-08-19T11:34:29.760Z - update signup validations
